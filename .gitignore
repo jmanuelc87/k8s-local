@@ -2,3 +2,4 @@ talos/controlplane.yaml
 talos/kubeconfig.yaml
 talos/worker.yaml
 talos/talosconfig
+talos/patches/api-server-certs.yaml

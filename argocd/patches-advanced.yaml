@@ -1,0 +1,81 @@
+# Advanced patches for Argo CD
+# These are optional patches for common customizations
+
+---
+# Patch 1: Pin a specific IP from the MetalLB pool
+# If you want a fixed IP instead of auto-assignment, apply this patch
+# Edit the IP address as needed
+#
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: argocd-server
+#   namespace: argocd
+# spec:
+#   loadBalancerIP: 192.168.1.200
+#   annotations:
+#     metallb.io/loadBalancerIPs: 192.168.1.200
+#
+# To use this, modify kustomization.yaml patches section:
+#
+# patches:
+#   - target:
+#       kind: Service
+#       name: argocd-server
+#     patch: |-
+#       - op: replace
+#         path: /spec/type
+#         value: LoadBalancer
+#       - op: add
+#         path: /spec/loadBalancerIP
+#         value: 192.168.1.200
+#       - op: add
+#         path: /metadata/annotations/metallb.io~1loadBalancerIPs
+#         value: 192.168.1.200
+#       - op: add
+#         path: /metadata/annotations/metallb.io~1address-pool
+#         value: default
+#
+# ---
+# Patch 2: Increase replica count for high availability
+# apiVersion: apps/v1
+# kind: Deployment
+# metadata:
+#   name: argocd-server
+#   namespace: argocd
+# spec:
+#   replicas: 3
+#   template:
+#     spec:
+#       affinity:
+#         podAntiAffinity:
+#           preferredDuringSchedulingIgnoredDuringExecution:
+#           - weight: 100
+#             podAffinityTerm:
+#               labelSelector:
+#                 matchExpressions:
+#                 - key: app.kubernetes.io/name
+#                   operator: In
+#                   values:
+#                   - argocd-server
+#               topologyKey: kubernetes.io/hostname
+#
+# ---
+# Patch 3: Resource requests and limits
+# apiVersion: apps/v1
+# kind: Deployment
+# metadata:
+#   name: argocd-server
+#   namespace: argocd
+# spec:
+#   template:
+#     spec:
+#       containers:
+#       - name: argocd-server
+#         resources:
+#           requests:
+#             cpu: 100m
+#             memory: 128Mi
+#           limits:
+#             cpu: 500m
+#             memory: 512Mi
