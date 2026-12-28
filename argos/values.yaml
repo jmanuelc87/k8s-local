@@ -1,0 +1,143 @@
+# Argo CD and Argo Workflows in one release, namespace `argos`:
+#   helm upgrade --install argos ./argos -n argos --create-namespace
+#
+# | Service              | URL                                    |
+# |----------------------|----------------------------------------|
+# | Argo CD              | https://192.168.1.11                   |
+# | Dex (OIDC issuer)    | https://192.168.1.11/api/dex           |
+# | Argo Workflows UI    | http://192.168.1.12:2746               |
+#
+# Both IPs are pinned because the SSO URLs below depend on them.
+# Secrets created by hand before installing: see README.md.
+
+# -----------------------------------------------------------------------------
+# Argo CD
+# All options: helm show values argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.14
+# -----------------------------------------------------------------------------
+argo-cd:
+  enabled: true
+
+  crds:
+    # Install the Argo CD CRDs and keep them on uninstall
+    install: true
+    keep: true
+
+  configs:
+    cm:
+      # External URL of Argo CD; Dex is served under <url>/api/dex
+      url: https://192.168.1.11
+      dex.config: |
+        connectors:
+          - type: github
+            id: github
+            name: GitHub
+            config:
+              # $<secret>:<key> reads from a Secret labelled app.kubernetes.io/part-of=argocd
+              clientID: $argocd-github-oauth:clientID
+              clientSecret: $argocd-github-oauth:clientSecret
+              # No `orgs` filter: any GitHub account can authenticate, and the apps decide access
+              # (Argo Workflows: ssoRbac rule below; Argo CD: configs.rbac).
+              # `orgs` only accepts GitHub organizations, not personal accounts.
+        # OIDC client for Argo Workflows; id must match client-id in argo-workflows-sso
+        staticClients:
+          - id: argo-workflows-sso
+            name: Argo Workflows
+            redirectURIs:
+              - http://192.168.1.12:2746/oauth2/callback
+            secretEnv: ARGO_WORKFLOWS_SSO_CLIENT_SECRET
+
+    # Logging in with GitHub only authenticates; grant permissions here.
+    # rbac:
+    #   policy.default: role:readonly
+    #   policy.csv: |
+    #     g, jmanuelc87, role:admin
+
+    # Serve plain HTTP if TLS is terminated in front of Argo CD
+    # params:
+    #   server.insecure: true
+
+    # Git repositories
+    # repositories:
+    #   my-repo:
+    #     url: https://github.com/your-org/your-repo
+    #     username: not-used
+    #     password: <your-github-token>
+
+  dex:
+    env:
+      - name: ARGO_WORKFLOWS_SSO_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: argo-workflows-sso
+            key: client-secret
+
+  server:
+    service:
+      type: LoadBalancer
+      annotations:
+        metallb.io/address-pool: default
+        metallb.io/loadBalancerIPs: 192.168.1.11
+    # High availability / resources
+    # replicas: 3
+    # resources:
+    #   requests: {cpu: 100m, memory: 128Mi}
+    #   limits: {cpu: 500m, memory: 512Mi}
+
+# -----------------------------------------------------------------------------
+# Argo Workflows
+# All options: helm show values argo-workflows --repo https://argoproj.github.io/argo-helm --version 2.0.23
+# -----------------------------------------------------------------------------
+argo-workflows:
+  enabled: true
+
+  crds:
+    # Install the Workflow CRDs and keep them on uninstall
+    install: true
+    keep: true
+
+  controller:
+    # Namespaces the controller watches for Workflows (empty = all)
+    workflowNamespaces: []
+
+  server:
+    enabled: true
+    # Expose the UI/API through MetalLB on a fixed IP: the SSO redirect URL depends on it
+    serviceType: LoadBalancer
+    serviceAnnotations:
+      metallb.io/address-pool: default
+      metallb.io/loadBalancerIPs: 192.168.1.12
+
+    # Log in through Argo CD's Dex (argo-cd.configs.cm."dex.config" above)
+    authModes:
+      - sso
+    sso:
+      enabled: true
+      # Must be argo-cd.configs.cm.url + /api/dex
+      issuer: https://192.168.1.11/api/dex
+      # Secret `argo-workflows-sso` (keys client-id, client-secret), created by hand; shared with Dex
+      clientId:
+        name: argo-workflows-sso
+        key: client-id
+      clientSecret:
+        name: argo-workflows-sso
+        key: client-secret
+      redirectUrl: http://192.168.1.12:2746/oauth2/callback
+      scopes:
+        - groups
+        # preferred_username (GitHub login) and email claims, used by ssoRbac rules
+        - profile
+        - email
+      # Argo CD uses a self-signed certificate
+      insecureSkipVerify: true
+      rbac:
+        # Map SSO users to service accounts (see ssoRbac below)
+        enabled: true
+
+# Service accounts that Argo Workflows SSO users are mapped to (templates/sso-rbac.yaml).
+# A user gets the account whose rule matches; nobody matches -> no access.
+ssoRbac:
+  admin:
+    enabled: true
+    # Expression over the OIDC claims (expr-lang.org syntax), e.g. `preferred_username`
+    # (the GitHub login), `email`, or `groups` ("<org>", "<org>:<team>" for GitHub org members).
+    rule: "preferred_username == 'jmanuelc87'"

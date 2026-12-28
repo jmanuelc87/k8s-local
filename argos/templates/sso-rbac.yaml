@@ -1,0 +1,58 @@
+{{- if .Values.ssoRbac.admin.enabled }}
+{{- $name := printf "%s-sso-admin" (include "argos.fullname" .) }}
+# Service account used for SSO users matching ssoRbac.admin.rule
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "argos.labels" . | nindent 4 }}
+  annotations:
+    workflows.argoproj.io/rbac-rule: {{ .Values.ssoRbac.admin.rule | quote }}
+    workflows.argoproj.io/rbac-rule-precedence: "10"
+---
+# Long-lived token the Argo server uses on behalf of the user (Kubernetes >= 1.24)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}.service-account-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "argos.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/service-account.name: {{ $name }}
+type: kubernetes.io/service-account-token
+---
+# Full access to Argo Workflows resources in all namespaces
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "argos.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-argo-workflows-admin
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+# Read access to pods, logs and events so the UI can show workflow steps
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-view
+  labels:
+    {{- include "argos.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

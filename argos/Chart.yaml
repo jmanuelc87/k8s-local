@@ -1,0 +1,19 @@
+apiVersion: v2
+name: argos
+description: Argo CD and Argo Workflows, with SSO through Argo CD's Dex (GitHub login)
+type: application
+
+# Chart version (SemVer): bump on every change to the chart, its values or dependencies
+version: 0.1.0
+# No appVersion: this chart only wraps the apps below (Argo CD v3.6.7, Argo Workflows v4.1.8),
+# and appVersion ends up in the app.kubernetes.io/version label of templates/.
+
+dependencies:
+  - name: argo-cd
+    version: "10.20.14"
+    repository: "https://argoproj.github.io/argo-helm"
+    condition: argo-cd.enabled
+  - name: argo-workflows
+    version: "2.0.23"
+    repository: "https://argoproj.github.io/argo-helm"
+    condition: argo-workflows.enabled

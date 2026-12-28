@@ -5,7 +5,7 @@ This repo holds several projects to be deployed in my local cluster.
 ### Projects
 
 1. [Base](./base/) for the cluster foundations: storage (Longhorn, NFS) and metrics-server.
-2. [Argo CD](./argocd/) for continuous delivery and GitOps-based application deployment.
+2. [Argos](./argos/) for Argo CD (GitOps continuous delivery) and Argo Workflows, with GitHub SSO.
 3. [csi-driver-nfs](./csi-driver-nfs/) for installing the NFS CSI driver in the cluster.
 4. [Frigate](./frigate/) for accessing security cameras.
 5. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
@@ -63,23 +63,16 @@ helm install csi-driver-nfs csi-driver-nfs/csi-driver-nfs \
 Claims on the `nfs-csi` class get their own subdirectory on the NFS server's
 cold-storage share.
 
-#### Argo CD (GitOps Continuous Delivery)
+#### Argos (Argo CD + Argo Workflows)
 
-Argo CD automates application deployment and enables GitOps workflows. The installation uses Kustomize to customize the official Argo CD manifest with MetalLB LoadBalancer exposure.
-
-**Installation:**
+One Helm chart installs Argo CD (`https://192.168.1.11`) and Argo Workflows
+(`http://192.168.1.12:2746`) in the `argos` namespace. Both log users in with GitHub
+through Argo CD's Dex. Create the SSO secrets first (see [argos/README.md](./argos/README.md)), then:
 
 ```bash
-# Install Argo CD with MetalLB LoadBalancer service
-kubectl apply -k ./argocd/ --server-side --force-conflicts
+helm dependency build ./argos
+helm upgrade --install argos ./argos -n argos --create-namespace
 
-# Wait for MetalLB to assign an external IP
-kubectl get svc argocd-server -n argocd -w
-
-# Get the admin password
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+# Argo CD admin password (user `admin`)
+kubectl -n argos get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
 ```
-
-Access Argo CD at `https://<EXTERNAL-IP>` with username `admin` and the password from above.
-
-The Argo CD server is exposed as a LoadBalancer service and automatically assigned an IP from your MetalLB pool (192.168.1.10-192.168.1.253). For custom configurations like TLS termination, repository credentials, or HA setup, see the [Argo CD configuration guide](./argocd/README.md).
