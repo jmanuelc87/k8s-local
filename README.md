@@ -1,6 +1,14 @@
 # K8s Local
 
-This repo holds several projects to be deployed in my local cluster.
+This repo holds several projects to be deployed in my local cluster using Turing Pi board
+
+### Bill Of Materials
+
+1. Turing PI v2.5
+2. 4x Turing RK1 16GB with heatsink
+3. 144w power supply and 24 pin PSU
+4. 4x NVME PCIe Gen 3 256GB
+5. SSD SATA III 512GB
 
 ### Projects
 
@@ -12,6 +20,61 @@ This repo holds several projects to be deployed in my local cluster.
 6. [PI-Hole](./pi-hole/) for filtering ads.
 7. [PostgreSQL](./postgresql/) for provisioning postgresql databases.
 8. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
+
+#### Talos (cluster)
+
+The cluster runs [Talos Linux](https://www.talos.dev/): one control plane
+(`192.168.1.3`) and three workers (`192.168.1.4`, `.5`, `.6`). Only the patches in
+[talos/patches](./talos/patches/) are committed; the generated `controlplane.yaml`,
+`worker.yaml`, `talosconfig` and `kubeconfig.yaml` hold secrets and are gitignored.
+
+| Patch | Applies to | Purpose |
+| --- | --- | --- |
+| `controlplane.yaml`, `worker1-3.yaml` | one node each | Static IP on `ens18` and default gateway |
+| `api-server-certs.yaml` | all nodes (gitignored) | Tailscale IPs/hostnames as extra cert SANs |
+| `tailscale.yaml` | all nodes | Tailscale extension settings (set a real `TS_AUTHKEY`) |
+| `nvme-storage.yaml` | nodes with `/dev/nvme0n1` | `fast-storage` user volume |
+| `ssd-storage.yaml` | nodes with `/dev/sda` | `cold-storage` user volume (NFS share) |
+
+**Installation:**
+
+Boot every node from a Talos image built on the
+[Image Factory](https://factory.talos.dev/) with the `siderolabs/tailscale`
+extension. Each node starts in maintenance mode on a DHCP address; use that
+address (`<maintenance-ip>`) for the first `apply-config`.
+
+```bash
+cd talos
+
+# Generate the base machine configs and talosconfig
+talosctl gen config talos-k8s https://192.168.1.3:6443 \
+  --config-patch @patches/api-server-certs.yaml \
+  --config-patch @patches/tailscale.yaml
+
+# Control plane
+talosctl apply-config --insecure --nodes <maintenance-ip> \
+  --file controlplane.yaml \
+  --config-patch @patches/controlplane.yaml
+
+# Workers (add the storage patches on the nodes that have those disks)
+talosctl apply-config --insecure --nodes <maintenance-ip> \
+  --file worker.yaml \
+  --config-patch @patches/worker1.yaml \
+  --config-patch @patches/nvme-storage.yaml \
+  --config-patch @patches/ssd-storage.yaml
+# ...repeat with worker2.yaml and worker3.yaml
+
+# Point talosctl at the control plane and bootstrap etcd (run once)
+export TALOSCONFIG=$(pwd)/talosconfig
+talosctl config endpoint 192.168.1.3
+talosctl config node 192.168.1.3
+talosctl bootstrap
+
+# Fetch the kubeconfig and check the cluster
+talosctl kubeconfig ./kubeconfig.yaml
+talosctl health
+kubectl --kubeconfig ./kubeconfig.yaml get nodes
+```
 
 #### MetalLB (Load Balancer)
 
