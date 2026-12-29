@@ -1,0 +1,48 @@
+rustfs:
+  enabled: true
+
+  # Standalone: a single-pod Deployment with one data drive (no erasure coding).
+  # Redundancy comes from the storage underneath, not from RustFS.
+  mode:
+    standalone:
+      enabled: true
+    distributed:
+      enabled: false
+
+  # Data and log PVCs on the SSD: nfs-csi provisions a subdirectory of the NFS share
+  # exported from the SSD's cold-storage volume (see nfs/nfsServer in base/values.yaml).
+  storageclass:
+    name: nfs-csi
+    dataStorageSize: 200Gi
+    logStorageSize: 1Gi
+
+  # Exposed on the LAN through MetalLB with a fixed IP, like the other charts.
+  # The cluster has no ingress controller, so the chart's Ingress is turned off.
+  service:
+    type: LoadBalancer
+    annotations:
+      metallb.io/loadBalancerIPs: 192.168.1.13
+  ingress:
+    enabled: false
+
+  secret:
+    # Credentials are kept out of git. Create this Secret in the release namespace before installing:
+    #   kubectl create secret generic rustfs-credentials -n <namespace> \
+    #     --from-literal=RUSTFS_ACCESS_KEY=<access-key> --from-literal=RUSTFS_SECRET_KEY=<secret-key>
+    existingSecret: rustfs-credentials
+
+# Spark Operator subchart (https://github.com/kubeflow/spark-operator). Values under this key are passed to it.
+# Runs SparkApplication / ScheduledSparkApplication resources; its CRDs are installed from the subchart.
+spark-operator:
+  enabled: true
+
+  spark:
+    # Namespaces the operator watches for SparkApplications. It creates the `spark` service
+    # account and its RBAC in each one, so driver pods can create executors there.
+    # Every namespace listed must already exist.
+    jobNamespaces:
+      - data
+    serviceAccount:
+      create: true
+      # Set spec.driver.serviceAccount to this name in each SparkApplication.
+      name: spark

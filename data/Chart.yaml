@@ -1,0 +1,18 @@
+apiVersion: v2
+name: data
+description: Data services for the cluster (RustFS S3-compatible object storage, Spark Operator)
+type: application
+
+# Chart version (SemVer): bump on every change to the chart, its values or dependencies
+version: 0.2.0
+# No appVersion: this chart only wraps the apps below (RustFS 1.1.0, Spark Operator 2.6.1).
+
+dependencies:
+  - name: rustfs
+    version: "1.1.0"
+    repository: "https://charts.rustfs.com"
+    condition: rustfs.enabled
+  - name: spark-operator
+    version: "2.6.1"
+    repository: "https://kubeflow.github.io/spark-operator"
+    condition: spark-operator.enabled

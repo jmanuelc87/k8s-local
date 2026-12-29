@@ -15,11 +15,12 @@ This repo holds several projects to be deployed in my local cluster using Turing
 1. [Base](./base/) for the cluster foundations: storage (Longhorn, NFS) and metrics-server.
 2. [Argos](./argos/) for Argo CD (GitOps continuous delivery) and Argo Workflows, with GitHub SSO.
 3. [csi-driver-nfs](./csi-driver-nfs/) for installing the NFS CSI driver in the cluster.
-4. [Frigate](./frigate/) for accessing security cameras.
-5. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
-6. [PI-Hole](./pi-hole/) for filtering ads.
-7. [PostgreSQL](./postgresql/) for provisioning postgresql databases.
-8. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
+4. [Data](./data/) for RustFS, an S3-compatible object store on the SSD, and the Spark Operator.
+5. [Frigate](./frigate/) for accessing security cameras.
+6. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
+7. [PI-Hole](./pi-hole/) for filtering ads.
+8. [PostgreSQL](./postgresql/) for provisioning postgresql databases.
+9. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
 
 #### Talos (cluster)
 
@@ -138,4 +139,28 @@ helm upgrade --install argos ./argos -n argos --create-namespace
 
 # Argo CD admin password (user `admin`)
 kubectl -n argos get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d
+```
+
+#### Data (RustFS object storage + Spark Operator)
+
+One Helm chart installs two apps in the `data` namespace:
+
+- [RustFS](https://rustfs.com), an S3-compatible object store: standalone mode, data on the SSD
+  through the `nfs-csi` StorageClass, exposed through MetalLB at `http://192.168.1.13:9000` (S3 API)
+  and `http://192.168.1.13:9001` (console).
+- The [Kubeflow Spark Operator](https://github.com/kubeflow/spark-operator), which runs
+  `SparkApplication` resources in the `data` namespace with the `spark` service account.
+
+Create the RustFS credentials Secret first (see [data/README.md](./data/README.md)), then:
+
+```bash
+kubectl create namespace data
+kubectl -n data create secret generic rustfs-credentials \
+  --from-literal=RUSTFS_ACCESS_KEY=<access-key> \
+  --from-literal=RUSTFS_SECRET_KEY="$(openssl rand -hex 32)"
+
+helm repo add rustfs https://charts.rustfs.com
+helm repo add spark-operator https://kubeflow.github.io/spark-operator
+helm dependency build ./data
+helm upgrade --install data ./data -n data --create-namespace
 ```
