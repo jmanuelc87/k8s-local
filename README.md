@@ -20,7 +20,7 @@ This repo holds several projects to be deployed in my local cluster using Turing
 6. [Frigate](./frigate/) for accessing security cameras.
 7. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
 8. [PI-Hole](./pi-hole/) for filtering ads.
-9. [PostgreSQL](./postgresql/) for provisioning postgresql databases.
+9. [PostgreSQL](./postgresql/) for provisioning postgresql databases, with pgAdmin 4 to manage them.
 10. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
 
 #### Talos (cluster)
@@ -164,6 +164,29 @@ helm repo add rustfs https://charts.rustfs.com
 helm repo add spark-operator https://kubeflow.github.io/spark-operator
 helm dependency build ./data
 helm upgrade --install data ./data -n data --create-namespace
+```
+
+#### PostgreSQL (+ pgAdmin 4)
+
+PostgreSQL 19.0 runs as a single-replica StatefulSet in the `data` namespace. Its data is on a
+30Gi Longhorn volume, and it is exposed on port 5432 at an IP that MetalLB assigns from its pool.
+[pgAdmin 4](https://www.pgadmin.org/) 9.20 (the `runix/pgadmin4` subchart) is installed alongside,
+with the server already registered; it is also on a MetalLB IP, on port 80. Look both up with
+`kubectl -n data get svc postgresql postgresql-pgadmin4`.
+
+Create the credentials Secrets first; they are kept out of git. pgAdmin's login email is
+`pgadmin4.env.email` in [postgresql/values.yaml](./postgresql/values.yaml).
+
+```bash
+kubectl -n data create secret generic postgresql-credentials \
+  --from-literal=POSTGRES_USER=postgres \
+  --from-literal=POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+kubectl -n data create secret generic pgadmin-credentials \
+  --from-literal=password="$(openssl rand -hex 16)"
+
+helm repo add runix https://helm.runix.net
+helm dependency build ./postgresql
+helm upgrade --install postgresql ./postgresql -n data
 ```
 
 #### ELK (Elasticsearch, Logstash, Kibana, Filebeat)

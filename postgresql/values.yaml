@@ -1,3 +1,93 @@
-namespace: "postgres"
-username: "postgres"
-password: "***"
+image:
+  repository: postgres
+  # A major version bump (e.g. 19 -> 20) needs pg_upgrade or a dump/restore: the new
+  # server will not start on the old data directory.
+  tag: "19.0"
+  pullPolicy: IfNotPresent
+
+auth:
+  # Credentials are kept out of git. Create this Secret in the release namespace before installing:
+  #   kubectl -n data create secret generic postgresql-credentials \
+  #     --from-literal=POSTGRES_USER=postgres --from-literal=POSTGRES_PASSWORD=<password>
+  existingSecret: postgresql-credentials
+
+persistence:
+  # Longhorn (NVMe) rather than nfs-csi: PostgreSQL on NFS is slow and risks corruption.
+  storageClassName: longhorn
+  size: 30Gi
+
+resources:
+  requests:
+    memory: 1Gi
+    cpu: "2"
+
+# Exposed on the LAN through MetalLB. With loadBalancerIP empty, MetalLB assigns the next free
+# address from its `default` pool; set it to pin a fixed IP instead.
+service:
+  type: LoadBalancer
+  port: 5432
+  loadBalancerIP: ""
+
+# pgAdmin 4 subchart (https://github.com/rowanruseler/helm-charts/tree/main/charts/pgadmin4).
+# Values under this key are passed to it. Its resources are named <release>-pgadmin4.
+pgadmin4:
+  enabled: true
+
+  image:
+    # The chart's default is 9.19; 9.20.0 is the latest pgAdmin release.
+    tag: "9.20.0"
+
+  # Login email. pgAdmin rejects special-use domains such as .local, so use a real-looking address.
+  env:
+    email: jm.carb@gmail.com
+  # The login password is kept out of git. Create this Secret in the release namespace before installing:
+  #   kubectl -n data create secret generic pgadmin-credentials --from-literal=password=<password>
+  existingSecret: pgadmin-credentials
+  secretKeys:
+    pgadminPasswordKey: password
+
+  # Pre-registers the PostgreSQL server above; pgAdmin asks for its password on first connect.
+  # Server definitions are imported only when pgAdmin's database is first created.
+  serverDefinitions:
+    enabled: true
+    resourceType: ConfigMap
+    servers:
+      postgresql:
+        Name: "postgresql"
+        Group: "Servers"
+        Host: "postgresql"
+        Port: 5432
+        Username: "postgres"
+        SSLMode: "prefer"
+        MaintenanceDB: "postgres"
+
+  # pgAdmin's own database and settings, on Longhorn like PostgreSQL.
+  persistentVolume:
+    enabled: true
+    storageClass: longhorn
+    size: 1Gi
+
+  # Exposed on the LAN through MetalLB, which assigns the next free address from its pool.
+  service:
+    type: LoadBalancer
+    port: 80
+
+  # The chart's settings for the restricted Pod Security Standard: without privilege escalation
+  # pgAdmin cannot bind port 80, so it listens on 8080 and the Service maps 80 to it.
+  containerPorts:
+    http: 8080
+  containerSecurityContext:
+    enabled: true
+    allowPrivilegeEscalation: false
+    runAsNonRoot: true
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m

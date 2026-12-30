@@ -1,24 +1,15 @@
 apiVersion: v2
 name: postgresql
-description: Postgresql
-
-# A chart can be either an 'application' or a 'library' chart.
-#
-# Application charts are a collection of templates that can be packaged into versioned archives
-# to be deployed.
-#
-# Library charts provide useful utilities or functions for the chart developer. They're included as
-# a dependency of application charts to inject those utilities and functions into the rendering
-# pipeline. Library charts do not define any templates and therefore cannot be deployed.
+description: PostgreSQL server for the cluster (single instance, data on Longhorn) and pgAdmin 4
 type: application
 
-# This is the chart version. This version number should be incremented each time you make changes
-# to the chart and its templates, including the app version.
-# Versions are expected to follow Semantic Versioning (https://semver.org/)
-version: 0.1.0
+# Chart version (SemVer): bump on every change to the chart or its values
+version: 0.3.0
+# Matches image.tag in values.yaml (pgAdmin runs 9.20, see pgadmin4.image.tag)
+appVersion: "19.0"
 
-# This is the version number of the application being deployed. This version number should be
-# incremented each time you make changes to the application. Versions are not expected to
-# follow Semantic Versioning. They should reflect the version the application is using.
-# It is recommended to use it with quotes.
-appVersion: "1.16.0"
+dependencies:
+  - name: pgadmin4
+    version: "1.72.0"
+    repository: "https://helm.runix.net"
+    condition: pgadmin4.enabled

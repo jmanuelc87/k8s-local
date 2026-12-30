@@ -4,7 +4,7 @@ description: ELK stack for the cluster (Elasticsearch, Logstash, Kibana, Filebea
 type: application
 
 # Chart version (SemVer): bump on every change to the chart, its values or dependencies
-version: 0.3.1
+version: 0.3.3
 # No appVersion: this chart only wraps eck-stack 0.21.0, which deploys Elastic Stack 9.6.0.
 # The ECK operator (3.6.0) is a separate release; see README.md.
 
