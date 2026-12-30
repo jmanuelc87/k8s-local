@@ -1,0 +1,14 @@
+apiVersion: v2
+name: elk
+description: ELK stack for the cluster (Elasticsearch, Logstash, Kibana) managed by the ECK operator
+type: application
+
+# Chart version (SemVer): bump on every change to the chart, its values or dependencies
+version: 0.1.0
+# No appVersion: this chart only wraps eck-stack 0.21.0, which deploys Elastic Stack 9.6.0.
+# The ECK operator (3.6.0) is a separate release; see README.md.
+
+dependencies:
+  - name: eck-stack
+    version: "0.21.0"
+    repository: "https://helm.elastic.co"

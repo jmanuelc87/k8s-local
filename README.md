@@ -16,11 +16,12 @@ This repo holds several projects to be deployed in my local cluster using Turing
 2. [Argos](./argos/) for Argo CD (GitOps continuous delivery) and Argo Workflows, with GitHub SSO.
 3. [csi-driver-nfs](./csi-driver-nfs/) for installing the NFS CSI driver in the cluster.
 4. [Data](./data/) for RustFS, an S3-compatible object store on the SSD, and the Spark Operator.
-5. [Frigate](./frigate/) for accessing security cameras.
-6. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
-7. [PI-Hole](./pi-hole/) for filtering ads.
-8. [PostgreSQL](./postgresql/) for provisioning postgresql databases.
-9. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
+5. [ELK](./elk/) for Elasticsearch, Logstash and Kibana, managed by the ECK operator.
+6. [Frigate](./frigate/) for accessing security cameras.
+7. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
+8. [PI-Hole](./pi-hole/) for filtering ads.
+9. [PostgreSQL](./postgresql/) for provisioning postgresql databases.
+10. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
 
 #### Talos (cluster)
 
@@ -163,4 +164,21 @@ helm repo add rustfs https://charts.rustfs.com
 helm repo add spark-operator https://kubeflow.github.io/spark-operator
 helm dependency build ./data
 helm upgrade --install data ./data -n data --create-namespace
+```
+
+#### ELK (Elasticsearch, Logstash, Kibana)
+
+One Helm chart installs the Elastic Stack 9.6.0 in the `elk` namespace through the
+[ECK operator](https://www.elastic.co/docs/deploy-manage/deploy/cloud-on-k8s), which is its own
+release in `elastic-system`. Elasticsearch (`https://192.168.1.14:9200`) and the Logstash queue keep
+their data on Longhorn; Kibana is at `https://192.168.1.15:5601` and Logstash takes Beats input on
+`192.168.1.16:5044`. See [elk/README.md](./elk/README.md) for logging in.
+
+```bash
+helm repo add elastic https://helm.elastic.co
+helm upgrade --install elastic-operator elastic/eck-operator \
+  -n elastic-system --create-namespace --version 3.6.0
+
+helm dependency build ./elk
+helm upgrade --install elk ./elk -n elk --create-namespace
 ```

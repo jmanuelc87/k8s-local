@@ -1,0 +1,147 @@
+# eck-stack subchart (https://github.com/elastic/cloud-on-k8s/tree/main/deploy/eck-stack).
+# It renders Elasticsearch, Kibana and Logstash custom resources; the ECK operator,
+# installed as its own release, turns them into StatefulSets, Services and Secrets.
+eck-stack:
+
+  # Elasticsearch: one node holding every role. Its data lives on Longhorn (NVMe):
+  # Elasticsearch on NFS is unsupported and slow, so the SSD's nfs-csi class is not used.
+  eck-elasticsearch:
+    enabled: true
+    fullnameOverride: elasticsearch
+    version: 9.6.0
+
+    # ECK serves HTTPS with a self-signed CA; the Service is a MetalLB LoadBalancer on a pinned IP.
+    http:
+      service:
+        metadata:
+          annotations:
+            metallb.io/loadBalancerIPs: 192.168.1.14
+        spec:
+          type: LoadBalancer
+
+    nodeSets:
+      - name: default
+        count: 1
+        config:
+          # Talos enforces PodSecurity "baseline", so the privileged init container that would
+          # raise vm.max_map_count cannot run. Without mmap Elasticsearch needs no sysctl change.
+          node.store.allow_mmap: false
+        podTemplate:
+          spec:
+            containers:
+              - name: elasticsearch
+                # The JVM heap is sized automatically to half of the memory limit.
+                resources:
+                  requests:
+                    memory: 4Gi
+                    cpu: 500m
+                  limits:
+                    memory: 4Gi
+                    cpu: "2"
+        volumeClaimTemplates:
+          - metadata:
+              # ECK requires this exact name for the data volume.
+              name: elasticsearch-data
+            spec:
+              accessModes:
+                - ReadWriteOnce
+              storageClassName: longhorn
+              resources:
+                requests:
+                  storage: 50Gi
+
+  # Kibana, connected to the Elasticsearch above. Log in as `elastic` (see README.md).
+  eck-kibana:
+    enabled: true
+    fullnameOverride: kibana
+    version: 9.6.0
+    elasticsearchRef:
+      name: elasticsearch
+    http:
+      service:
+        metadata:
+          annotations:
+            metallb.io/loadBalancerIPs: 192.168.1.15
+        spec:
+          type: LoadBalancer
+    podTemplate:
+      spec:
+        containers:
+          - name: kibana
+            resources:
+              requests:
+                memory: 1Gi
+                cpu: 250m
+              limits:
+                memory: 1Gi
+                cpu: "1"
+
+  # Logstash: receives Beats/Elastic Agent events on 5044 and indexes them in Elasticsearch.
+  eck-logstash:
+    enabled: true
+    fullnameOverride: logstash
+    version: 9.6.0
+
+    # ECK injects the connection settings for each ref as environment variables named after
+    # clusterName: ECK_ES_HOSTS, ECK_ES_USER, ECK_ES_PASSWORD, ECK_ES_SSL_CERTIFICATE_AUTHORITY.
+    elasticsearchRefs:
+      - name: elasticsearch
+        clusterName: eck
+
+    pipelines:
+      - pipeline.id: main
+        config.string: |
+          input {
+            beats {
+              port => 5044
+            }
+          }
+          output {
+            elasticsearch {
+              hosts => [ "${ECK_ES_HOSTS}" ]
+              user => "${ECK_ES_USER}"
+              password => "${ECK_ES_PASSWORD}"
+              ssl_certificate_authorities => "${ECK_ES_SSL_CERTIFICATE_AUTHORITY}"
+            }
+          }
+
+    services:
+      - name: beats
+        service:
+          metadata:
+            annotations:
+              metallb.io/loadBalancerIPs: 192.168.1.16
+          spec:
+            type: LoadBalancer
+            ports:
+              - name: beats
+                port: 5044
+                targetPort: 5044
+                protocol: TCP
+
+    podTemplate:
+      spec:
+        containers:
+          - name: logstash
+            env:
+              - name: LS_JAVA_OPTS
+                value: "-Xms1g -Xmx1g"
+            resources:
+              requests:
+                memory: 2Gi
+                cpu: 250m
+              limits:
+                memory: 2Gi
+                cpu: "1"
+
+    # Persistent queue and dead letter queue. ECK requires this exact name.
+    volumeClaimTemplates:
+      - metadata:
+          name: logstash-data
+        spec:
+          accessModes:
+            - ReadWriteOnce
+          storageClassName: longhorn
+          resources:
+            requests:
+              storage: 5Gi
