@@ -76,7 +76,119 @@ eck-stack:
                 memory: 1Gi
                 cpu: "1"
 
-  # Logstash: receives Beats/Elastic Agent events on 5044 and indexes them in Elasticsearch.
+  # Filebeat: a DaemonSet that tails the log files of the containers in the data and argos
+  # namespaces (/var/log/containers, linked to /var/log/pods on Talos). It runs on every node
+  # because those pods can be scheduled anywhere. It adds Kubernetes metadata
+  # (namespace, pod, labels, node) and sends the events to Logstash below, which indexes them.
+  # Reading host paths needs the elk namespace at PodSecurity "privileged"; see README.md.
+  eck-beats:
+    enabled: true
+    fullnameOverride: filebeat
+    version: 9.6.0
+    type: filebeat
+
+    serviceAccount:
+      name: filebeat
+    clusterRole:
+      name: filebeat
+      rules:
+        - apiGroups: [""]
+          resources: ["namespaces", "pods", "nodes"]
+          verbs: ["get", "watch", "list"]
+        - apiGroups: ["apps"]
+          resources: ["replicasets"]
+          verbs: ["get", "list", "watch"]
+        - apiGroups: ["batch"]
+          resources: ["jobs"]
+          verbs: ["get", "list", "watch"]
+    clusterRoleBinding:
+      name: filebeat
+      subjects:
+        - kind: ServiceAccount
+          name: filebeat
+      roleRef:
+        kind: ClusterRole
+        name: filebeat
+        apiGroup: rbac.authorization.k8s.io
+
+    config:
+      filebeat:
+        autodiscover:
+          providers:
+            - type: kubernetes
+              node: ${NODE_NAME}
+              # Only containers in the namespaces listed in the condition are collected; add an
+              # `equals` entry to collect another namespace. Pods elsewhere are ignored.
+              templates:
+                - condition:
+                    or:
+                      - equals:
+                          kubernetes.namespace: data
+                      - equals:
+                          kubernetes.namespace: argos
+                  config:
+                    - type: filestream
+                      id: kubernetes-container-logs-${data.kubernetes.pod.name}-${data.kubernetes.container.id}
+                      paths:
+                        - /var/log/containers/*-${data.kubernetes.container.id}.log
+                      parsers:
+                        - container: ~
+                      prospector:
+                        scanner:
+                          symlinks: true
+      processors:
+        - add_host_metadata: {}
+      # The Logstash Service ECK creates for the "beats" entry under eck-logstash.services.
+      output:
+        logstash:
+          hosts: ["logstash-ls-beats:5044"]
+
+    daemonSet:
+      podTemplate:
+        spec:
+          # The pods' own service account (bound to the filebeat ClusterRole above). The Beat's
+          # spec.serviceAccountName, set from serviceAccount.name, only covers ECK's reference checks.
+          serviceAccountName: filebeat
+          automountServiceAccountToken: true
+          # Root to read the node's log files; the files are mounted read-only.
+          securityContext:
+            runAsUser: 0
+          # Also run on the control plane node, so its pods' logs are collected too.
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          containers:
+            - name: filebeat
+              env:
+                - name: NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+              resources:
+                requests:
+                  memory: 200Mi
+                  cpu: 100m
+                limits:
+                  memory: 400Mi
+                  cpu: 500m
+              volumeMounts:
+                - name: varlogcontainers
+                  mountPath: /var/log/containers
+                  readOnly: true
+                - name: varlogpods
+                  mountPath: /var/log/pods
+                  readOnly: true
+          volumes:
+            - name: varlogcontainers
+              hostPath:
+                path: /var/log/containers
+            - name: varlogpods
+              hostPath:
+                path: /var/log/pods
+
+  # Logstash: receives events from Filebeat (in-cluster) and from Beats/Elastic Agent on the LAN
+  # on port 5044, and indexes them in Elasticsearch (data stream logs-generic-default).
   eck-logstash:
     enabled: true
     fullnameOverride: logstash
