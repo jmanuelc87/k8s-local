@@ -1,0 +1,15 @@
+Hermes Agent {{ .Chart.AppVersion }} is installed in the {{ .Release.Namespace }} namespace.
+Its IP (Webapp on port {{ index .Values.config "webapp.port" }}, API on port {{ .Values.apiServer.port }}):
+
+  kubectl -n {{ .Release.Namespace }} get svc hermes
+{{- if .Values.memory.mem0.enabled }}
+
+Mem0 long-term memory in PostgreSQL: once the hermes and hermes-ollama pods are ready, run this
+once (and again after changing memory.mem0 values). It installs the mem0 plugin and the PostgreSQL
+driver onto the /opt/data volume, writes /opt/data/mem0.json and selects mem0; all of it persists
+across restarts and upgrades.
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/hermes -c hermes -- /command/s6-setuidgid hermes sh /opt/hermes-setup/setup-mem0.sh
+
+It ends with `hermes memory status`, which should show "Status: available".
+{{- end }}

@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: hermes
+  {{- with .Values.service.loadBalancerIP }}
+  annotations:
+    metallb.io/loadBalancerIPs: {{ . }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    app: hermes
+  ports:
+    - name: webapp
+      protocol: TCP
+      port: {{ index .Values.config "webapp.port" }}
+      targetPort: webapp
+    - name: api
+      protocol: TCP
+      port: {{ .Values.apiServer.port }}
+      targetPort: api

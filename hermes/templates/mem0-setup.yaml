@@ -1,0 +1,91 @@
+{{- if .Values.memory.mem0.enabled }}
+{{- $m := .Values.memory.mem0 }}
+# One-time Mem0 setup script, mounted read-only at /opt/hermes-setup in the hermes container.
+# `hermes memory setup` in v1.1.2 takes no flags (OSS mode is interactive only), and Hermes has no
+# extra that installs the PostgreSQL driver mem0's pgvector store needs, so the script:
+#   1. installs the mem0 catalog plugin,
+#   2. adds a dependency-only local plugin (mem0-pgvector) that declares psycopg2-binary, so Hermes's
+#      package manager installs it on the /opt/data volume and keeps it across restarts and updates,
+#   3. writes /opt/data/mem0.json (OSS mode: Ollama Cloud LLM, in-cluster embedder, pgvector),
+#   4. selects mem0 as the memory provider.
+# It is idempotent: run it again after changing memory.mem0 values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hermes-mem0-setup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: hermes
+data:
+  setup-mem0.sh: |
+    #!/bin/sh
+    # Run as the hermes user:
+    #   kubectl -n {{ .Release.Namespace }} exec deploy/hermes -c hermes -- /command/s6-setuidgid hermes sh /opt/hermes-setup/setup-mem0.sh
+    set -eu
+    export HOME=/opt/data
+    : "${OLLAMA_API_KEY:?OLLAMA_API_KEY is empty: set it in the {{ .Values.existingSecret }} Secret}"
+    : "${HERMES_PG_PASSWORD:?HERMES_PG_PASSWORD is empty: set it in the {{ .Values.existingSecret }} Secret and restart the pod}"
+
+    if [ ! -d /opt/data/plugins/mem0 ]; then
+      hermes plugins install mem0 --enable --yes-deps
+    fi
+
+    P=/opt/data/plugins/mem0-pgvector
+    mkdir -p "$P"
+    cat > "$P/plugin.yaml" <<'YAML'
+    name: mem0-pgvector
+    version: 0.1.0
+    description: "PostgreSQL driver (psycopg2) for the mem0 memory plugin pgvector vector store. No tools or hooks."
+    YAML
+    cat > "$P/pyproject.toml" <<'TOML'
+    [project]
+    name = "hermes-plugin-mem0-pgvector"
+    version = "0.1.0"
+    description = "PostgreSQL driver for the mem0 memory plugin pgvector vector store"
+    requires-python = ">=3.11"
+    dependencies = ["psycopg2-binary>=2.9,<3"]
+    TOML
+    cat > "$P/__init__.py" <<'PYEOF'
+    """Dependency-only plugin: declares psycopg2-binary so Hermes PM installs it for mem0 pgvector."""
+
+
+    def register(ctx):
+        pass
+    PYEOF
+    hermes plugins enable mem0-pgvector </dev/null
+
+    umask 077
+    python3 - <<'PYEOF'
+    import json, os
+    cfg = {
+        "mode": "oss",
+        "user_id": {{ $m.userId | toJson }},
+        "agent_id": "hermes",
+        "oss": {
+            "llm": {"provider": "openai", "config": {
+                "model": {{ $m.llm.model | toJson }},
+                "openai_base_url": {{ $m.llm.baseUrl | toJson }},
+                "api_key": os.environ["OLLAMA_API_KEY"]}},
+            "embedder": {"provider": "openai", "config": {
+                "model": {{ $m.embedder.model | toJson }},
+                "openai_base_url": "http://hermes-ollama:11434/v1",
+                "api_key": "ollama",
+                "embedding_dims": {{ $m.embedder.dims }}}},
+            "vector_store": {"provider": "pgvector", "config": {
+                "host": {{ $m.postgres.host | toJson }},
+                "port": {{ $m.postgres.port }},
+                "dbname": {{ $m.postgres.database | toJson }},
+                "user": {{ $m.postgres.user | toJson }},
+                "password": os.environ["HERMES_PG_PASSWORD"]}},
+        },
+    }
+    path = "/opt/data/mem0.json"
+    with open(path + ".tmp", "w") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(path + ".tmp", path)
+    print("wrote", path)
+    PYEOF
+
+    hermes config set memory.provider mem0
+    hermes memory status
+{{- end }}

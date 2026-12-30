@@ -18,10 +18,11 @@ This repo holds several projects to be deployed in my local cluster using Turing
 4. [Data](./data/) for RustFS, an S3-compatible object store on the SSD, and the Spark Operator.
 5. [ELK](./elk/) for Elasticsearch, Logstash and Kibana, managed by the ECK operator, with Filebeat collecting the logs of the `data` and `argos` namespaces.
 6. [Frigate](./frigate/) for accessing security cameras.
-7. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
-8. [PI-Hole](./pi-hole/) for filtering ads.
-9. [PostgreSQL](./postgresql/) for provisioning postgresql databases, with pgAdmin 4 to manage them.
-10. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
+7. [Hermes](./hermes/) for Hermes Agent, an AI agent with a Webapp, an OpenAI-compatible API and chat-platform gateways.
+8. [MetalLB](./metallb/) for the load balancer IP address pool configuration.
+9. [PI-Hole](./pi-hole/) for filtering ads.
+10. [PostgreSQL](./postgresql/) for provisioning postgresql databases, with pgAdmin 4 to manage them.
+11. [Talos](./talos/) for creating a talos k8s cluster, only the patches are stored.
 
 #### Talos (cluster)
 
@@ -168,7 +169,8 @@ helm upgrade --install data ./data -n data --create-namespace
 
 #### PostgreSQL (+ pgAdmin 4)
 
-PostgreSQL 19.0 runs as a single-replica StatefulSet in the `data` namespace. Its data is on a
+PostgreSQL 19 with the [pgvector](https://github.com/pgvector/pgvector) 1.0.0 extension (image
+`pgvector/pgvector:1.0.0-pg19`) runs as a single-replica StatefulSet in the `data` namespace. Its data is on a
 30Gi Longhorn volume, and it is exposed on port 5432 at an IP that MetalLB assigns from its pool.
 [pgAdmin 4](https://www.pgadmin.org/) 9.20 (the `runix/pgadmin4` subchart) is installed alongside,
 with the server already registered; it is also on a MetalLB IP, on port 80. Look both up with
@@ -188,6 +190,66 @@ helm repo add runix https://helm.runix.net
 helm dependency build ./postgresql
 helm upgrade --install postgresql ./postgresql -n data
 ```
+
+#### Hermes (Hermes Agent)
+
+One Helm chart runs [Hermes Agent](https://github.com/nousresearch/hermes-agent) v1.1.2 in the
+`hermes` namespace: the gateway serves the Webapp (port 9120, behind a username/password sign-in)
+and the OpenAI-compatible API (port 8642, behind `API_SERVER_KEY`) on an IP that MetalLB assigns
+from its pool (`kubectl -n hermes get svc hermes`). The model and Webapp settings in
+[hermes/values.yaml](./hermes/values.yaml) `config` are applied with `hermes config set` on every
+start; the models run on [Ollama Cloud](https://ollama.com/cloud).
+
+Storage is split in two:
+
+- **Long-term memory in PostgreSQL.** The [Mem0](https://github.com/mem0ai/mem0) plugin (OSS mode)
+  stores extracted facts as pgvector embeddings in the `hermes` database of the PostgreSQL chart.
+  Facts are extracted by `gpt-oss:20b` on Ollama Cloud; embeddings (`nomic-embed-text`) come from a
+  small CPU Ollama in the `hermes` namespace, because Ollama Cloud serves no embedding models.
+- **Hermes's own state on Longhorn.** Sessions, messages and gateway routing are SQLite-only in
+  Hermes (no PostgreSQL backend), so they stay in `/opt/data` on a 10Gi Longhorn volume, with the
+  config, skills, plugins and their Python dependencies.
+
+Create the `hermes` database and role (with pgvector) and the Secret; both are kept out of git and
+share one password:
+
+```bash
+PG_PASSWORD="$(openssl rand -hex 24)"
+
+kubectl -n data exec -i postgresql-0 -- sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres' <<SQL
+CREATE ROLE hermes LOGIN PASSWORD '${PG_PASSWORD}';
+CREATE DATABASE hermes OWNER hermes;
+\c hermes
+CREATE EXTENSION IF NOT EXISTS vector;
+SQL
+
+kubectl create namespace hermes
+kubectl -n hermes create secret generic hermes-secrets \
+  --from-literal=OLLAMA_API_KEY=<key> \
+  --from-literal=API_SERVER_KEY="$(openssl rand -hex 32)" \
+  --from-literal=HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin \
+  --from-literal=HERMES_DASHBOARD_BASIC_AUTH_PASSWORD="$(openssl rand -hex 16)" \
+  --from-literal=HERMES_PG_PASSWORD="$PG_PASSWORD"
+
+helm upgrade --install hermes ./hermes -n hermes
+```
+
+Then, once the pods are ready, run the Mem0 setup script once (`helm get notes hermes -n hermes`
+shows the command again):
+
+```bash
+kubectl -n hermes exec deploy/hermes -c hermes -- /command/s6-setuidgid hermes sh /opt/hermes-setup/setup-mem0.sh
+```
+
+`hermes memory setup` in v1.1.2 takes no flags, and no Hermes extra installs the PostgreSQL driver
+Mem0 needs, so the script ([hermes/templates/mem0-setup.yaml](./hermes/templates/mem0-setup.yaml))
+installs the `mem0` plugin, adds a dependency-only `mem0-pgvector` plugin that makes Hermes install
+`psycopg2-binary` on the volume, writes `/opt/data/mem0.json` and selects `mem0`. It ends with
+`hermes memory status`, which should show `Status: available`.
+
+Run other `hermes` commands (`hermes model`, `hermes memory status`, `hermes doctor`) with
+`kubectl -n hermes exec -it deploy/hermes -- hermes <command>`: the image drops them to the
+`hermes` user, so the files they write stay readable by the gateway.
 
 #### ELK (Elasticsearch, Logstash, Kibana, Filebeat)
 

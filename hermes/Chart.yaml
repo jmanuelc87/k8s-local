@@ -1,0 +1,9 @@
+apiVersion: v2
+name: hermes
+description: Hermes Agent (Nous Research), an AI agent with a messaging gateway, Webapp and OpenAI-compatible API, with Mem0 long-term memory in PostgreSQL (pgvector)
+type: application
+
+# Chart version (SemVer): bump on every change to the chart or its values
+version: 0.3.0
+# Matches image.tag in values.yaml
+appVersion: "v1.1.2"

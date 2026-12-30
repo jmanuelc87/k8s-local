@@ -1,0 +1,90 @@
+image:
+  repository: nousresearch/hermes-agent
+  # Latest stable release (multi-arch, includes arm64). Avoid `latest`/`main`/`canary`: they move.
+  tag: "v1.1.2"
+  pullPolicy: IfNotPresent
+
+# Secrets are kept out of git. Every key in this Secret becomes an environment variable, so
+# chat-platform tokens (TELEGRAM_BOT_TOKEN, DISCORD_BOT_TOKEN, ...) and other provider keys
+# can be added to it too. Create it in the release namespace before installing:
+#   kubectl -n hermes create secret generic hermes-secrets \
+#     --from-literal=OLLAMA_API_KEY=<key from ollama.com/settings/keys> \
+#     --from-literal=API_SERVER_KEY="$(openssl rand -hex 32)" \
+#     --from-literal=HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin \
+#     --from-literal=HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=<password> \
+#     --from-literal=HERMES_PG_PASSWORD=<password of the hermes PostgreSQL role, see memory below>
+existingSecret: hermes-secrets
+
+# Applied with `hermes config set <key> <value>` in an init container on every start, so these
+# keys always match this file. Anything else in /opt/data/config.yaml (set with `hermes model`,
+# `hermes config set` or the Webapp) is left as it is.
+config:
+  # Ollama Cloud (https://ollama.com/cloud): hosted open-weight models, key in OLLAMA_API_KEY.
+  # Use the model:tag names from https://ollama.com/v1/models (e.g. glm-5.4, gpt-oss:120b), or
+  # `hermes model` to browse them.
+  model.provider: ollama-cloud
+  model.default: deepseek-v4.1-flash
+  # The gateway serves the Webapp. A non-loopback bind always requires sign-in: the
+  # HERMES_DASHBOARD_BASIC_AUTH_* keys in the Secret above provide it.
+  webapp.enabled: true
+  webapp.host: 0.0.0.0
+  webapp.port: 9120
+
+# OpenAI-compatible API server (/v1/chat/completions, ...) and the /health endpoint the probes use.
+# It refuses to start without API_SERVER_KEY (8+ characters) in the Secret.
+apiServer:
+  port: 8642
+
+# Hermes's own state (sessions, messages, gateway routing, kanban) is SQLite-only (`state.db`):
+# Hermes has no PostgreSQL backend for it. /opt/data also holds config.yaml, .env, skills, plugins
+# and their Python dependencies (installs/). On Longhorn (NVMe): SQLite does not belong on NFS.
+persistence:
+  storageClassName: longhorn
+  size: 10Gi
+
+resources:
+  requests:
+    memory: 512Mi
+    cpu: 250m
+  limits:
+    memory: 4Gi
+
+# Exposed on the LAN through MetalLB. With loadBalancerIP empty, MetalLB assigns the next free
+# address from its `default` pool; set it to pin a fixed IP instead.
+service:
+  type: LoadBalancer
+  loadBalancerIP: ""
+
+# Long-term memory in PostgreSQL: the Mem0 plugin in OSS (in-process) mode stores extracted facts as
+# pgvector embeddings in the `hermes` database of the postgresql chart (data namespace).
+# The chart deploys the embedding model; the plugin itself is installed and configured once with
+# the script in templates/mem0-setup.yaml (`helm install` prints the command). See README.md.
+memory:
+  mem0:
+    enabled: true
+    # Chat model for fact extraction, on Ollama Cloud (OpenAI-compatible API, OLLAMA_API_KEY).
+    llm:
+      baseUrl: https://ollama.com/v1
+      model: gpt-oss:20b
+    # Ollama Cloud serves no embedding models, so a small CPU Ollama in this namespace serves one.
+    # Changing the model later needs a new collection: Mem0 refuses a different dimension.
+    embedder:
+      image: ollama/ollama:0.40.26
+      model: nomic-embed-text
+      # Vector size of the model above (nomic-embed-text: 768).
+      dims: 768
+      storageSize: 5Gi
+      resources:
+        requests:
+          memory: 256Mi
+          cpu: 250m
+        limits:
+          memory: 2Gi
+    # The role's password is HERMES_PG_PASSWORD in the Secret above.
+    postgres:
+      host: postgresql.data.svc.cluster.local
+      port: 5432
+      database: hermes
+      user: hermes
+    # Mem0's user identity: memories are searched across sessions by this id.
+    userId: hermes-user

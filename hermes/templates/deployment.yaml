@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hermes
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: hermes
+spec:
+  replicas: 1
+  # One pod owns the ReadWriteOnce volume: stop the old pod before starting the new one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hermes
+  template:
+    metadata:
+      labels:
+        app: hermes
+      annotations:
+        # Restart the pod when the config values change, so the init container re-applies them.
+        checksum/config: {{ toYaml .Values.config | sha256sum }}
+    spec:
+      # The volume is group-owned by the image's hermes user (uid/gid 10000), so the init container
+      # can write config.yaml before s6-overlay's first-boot chown runs.
+      # The main container cannot meet the restricted Pod Security Standard (it must start as root);
+      # the cluster's default `baseline` level admits it.
+      securityContext:
+        fsGroup: 10000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: config
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Runs as hermes directly (not through the s6 entrypoint), so files stay owned by uid 10000.
+          securityContext:
+            runAsUser: 10000
+            runAsGroup: 10000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command:
+            - sh
+            - -ec
+            - |
+              {{- range $key, $value := .Values.config }}
+              hermes config set {{ $key }} {{ toString $value | squote }}
+              {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+      containers:
+        - name: hermes
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Keep the image entrypoint (s6-overlay /init): it starts as root to chown /opt/data,
+          # then runs the gateway as the non-root hermes user.
+          args: ["gateway", "run"]
+          env:
+            - name: API_SERVER_ENABLED
+              value: "true"
+            - name: API_SERVER_HOST
+              value: "0.0.0.0"
+            - name: API_SERVER_PORT
+              value: {{ .Values.apiServer.port | quote }}
+            {{- if .Values.memory.mem0.enabled }}
+            # Turn off the mem0ai library's anonymous PostHog usage telemetry.
+            - name: MEM0_TELEMETRY
+              value: "false"
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ required "existingSecret is required" .Values.existingSecret }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.apiServer.port }}
+            - name: webapp
+              containerPort: {{ index .Values.config "webapp.port" }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+            {{- if .Values.memory.mem0.enabled }}
+            - name: mem0-setup
+              mountPath: /opt/hermes-setup
+              readOnly: true
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: api
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: api
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: api
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: hermes-data
+        {{- if .Values.memory.mem0.enabled }}
+        - name: mem0-setup
+          configMap:
+            name: hermes-mem0-setup
+        {{- end }}

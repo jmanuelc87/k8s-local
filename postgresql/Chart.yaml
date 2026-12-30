@@ -1,11 +1,11 @@
 apiVersion: v2
 name: postgresql
-description: PostgreSQL server for the cluster (single instance, data on Longhorn) and pgAdmin 4
+description: PostgreSQL server with pgvector for the cluster (single instance, data on Longhorn) and pgAdmin 4
 type: application
 
 # Chart version (SemVer): bump on every change to the chart or its values
-version: 0.3.0
-# Matches image.tag in values.yaml (pgAdmin runs 9.20, see pgadmin4.image.tag)
+version: 0.4.0
+# PostgreSQL major of image.tag in values.yaml (pgvector 1.0.0 on PostgreSQL 19; pgAdmin runs 9.20)
 appVersion: "19.0"
 
 dependencies:

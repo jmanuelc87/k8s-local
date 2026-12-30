@@ -126,6 +126,8 @@ eck-stack:
                           kubernetes.namespace: data
                       - equals:
                           kubernetes.namespace: argos
+                      - equals:
+                          kubernetes.namespace: hermes
                   config:
                     - type: filestream
                       id: kubernetes-container-logs-${data.kubernetes.pod.name}-${data.kubernetes.container.id}

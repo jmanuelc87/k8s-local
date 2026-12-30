@@ -1,8 +1,10 @@
 image:
-  repository: postgres
-  # A major version bump (e.g. 19 -> 20) needs pg_upgrade or a dump/restore: the new
-  # server will not start on the old data directory.
-  tag: "19.0"
+  # The official postgres:19 image plus the pgvector extension (vector similarity search, used by
+  # Hermes's Mem0 memory). Same data directory layout and postgres user (uid 999) as postgres:19.
+  repository: pgvector/pgvector
+  # <pgvector version>-pg<PostgreSQL major>. A major version bump (e.g. pg19 -> pg20) needs
+  # pg_upgrade or a dump/restore: the new server will not start on the old data directory.
+  tag: "1.0.0-pg19"
   pullPolicy: IfNotPresent
 
 auth:

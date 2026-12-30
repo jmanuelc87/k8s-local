@@ -1,0 +1,97 @@
+{{- if .Values.memory.mem0.enabled }}
+{{- $e := .Values.memory.mem0.embedder }}
+# Embedding model for Mem0 (Ollama Cloud has none). Serves the OpenAI-compatible /v1/embeddings
+# inside the cluster only (ClusterIP).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hermes-ollama
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: hermes-ollama
+spec:
+  storageClassName: {{ .Values.persistence.storageClassName }}
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ $e.storageSize }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hermes-ollama
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: hermes-ollama
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: hermes-ollama
+  template:
+    metadata:
+      labels:
+        app: hermes-ollama
+    spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ollama
+          image: {{ $e.image }}
+          env:
+            - name: OLLAMA_HOST
+              value: "0.0.0.0:11434"
+            # Keep the embedding model loaded between requests.
+            - name: OLLAMA_KEEP_ALIVE
+              value: "-1"
+          ports:
+            - name: http
+              containerPort: 11434
+          # Pull the model once the server is up; it stays on the volume across restarts.
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - sh
+                  - -c
+                  - until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull {{ $e.model }}
+          # Ready only once the model is on disk.
+          readinessProbe:
+            exec:
+              command: ["ollama", "show", {{ $e.model | quote }}]
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+          volumeMounts:
+            - name: models
+              mountPath: /root/.ollama
+          resources:
+            {{- toYaml $e.resources | nindent 12 }}
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: hermes-ollama
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hermes-ollama
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: hermes-ollama
+spec:
+  type: ClusterIP
+  selector:
+    app: hermes-ollama
+  ports:
+    - name: http
+      port: 11434
+      targetPort: http
+{{- end }}
